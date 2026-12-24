@@ -57,6 +57,10 @@ AGENT_WORKDIR = Path(os.environ.get("AGENT_WORKDIR") or Path.home())
 #: rechnen und Werkzeuge benutzen. Gemessen liegt ein einfacher Auftrag bei rund 11 s.
 AGENT_TIMEOUT_S = 600
 
+#: So lange darf ein Hermes-Aufruf nach dem Zeitlimit noch aufraeumen (SIGTERM), bevor seine ganze
+#: Prozessgruppe hart beendet wird. Hermes braucht rund 2 s, um eigene Befehle zu stoppen.
+BEENDEN_FRIST_S = 10
+
 
 @dataclass(frozen=True)
 class Settings:

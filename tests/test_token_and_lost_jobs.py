@@ -39,7 +39,7 @@ def senden(client, request_id="r1", transcript="Erinnere mich an den Zahnarzt", 
 
 
 class Hermes:
-    """Steht für `subprocess.run`: merkt sich jeden Aufruf und antwortet je nach Befehl."""
+    """Steht für `hermes._starten`: merkt sich jeden Aufruf und antwortet je nach Befehl."""
 
     def __init__(self, antwort="Erledigt.", zustellung=lambda text: 0):
         self.antwort, self.zustellung = antwort, zustellung
@@ -64,7 +64,7 @@ class Hermes:
 def attrappe(monkeypatch):
     def setzen(**kw):
         h = Hermes(**kw)
-        monkeypatch.setattr(subprocess, "run", h)
+        monkeypatch.setattr(hermes, "_starten", h)
         return h
     return setzen
 
@@ -167,7 +167,7 @@ def test_vorlage_der_einheit_begrenzt_speicher_und_prozesse():
 @pytest.mark.parametrize("fehler", [
     OSError(errno.ENOSPC, "No space left on device", "/tmp/geheimer-pfad/x.md"),
     PermissionError(errno.EACCES, "Permission denied", "/tmp/geheimer-pfad/x.md"),
-    hermes.HermesError("Hermes nicht gefunden: /home/geheimer-pfad/hermes"),
+    hermes.HermesError("Hermes nicht gefunden", "/home/geheimer-pfad/hermes"),
     ValueError("unerwartet /geheimer-pfad"),
 ], ids=["platte-voll", "kein-recht", "hermes", "sonstiges"])
 def test_fehler_beim_annehmen_gibt_503_und_die_id_frei(client, attrappe, monkeypatch, caplog, fehler):
@@ -228,11 +228,11 @@ def test_l1_token_mit_umlaut_ist_401_statt_500(client, attrappe):
 @pytest.mark.parametrize("text", ["--file=/etc/hostname", "--json", "Zeile eins\nZeile zwei"])
 def test_l2_antwort_geht_ueber_stdin_und_kann_keine_option_werden(monkeypatch, text):
     aufrufe = []
-    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: aufrufe.append((cmd, kw)) or subprocess.CompletedProcess(cmd, 0, "", ""))
+    monkeypatch.setattr(hermes, "_starten", lambda cmd, **kw: aufrufe.append((cmd, kw)) or subprocess.CompletedProcess(cmd, 0, "", ""))
     hermes.nachricht_zustellen(text, "4242")
     (cmd, kw), = aufrufe
     assert text not in cmd and cmd[-2:] == ["--file", "-"]
-    assert kw["input"] == text and kw["encoding"] == "utf-8"
+    assert kw["input"] == text
 
 
 def test_l3_dokument_liegt_in_eigenem_privatem_ordner(client, attrappe):
