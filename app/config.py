@@ -33,7 +33,8 @@ MAX_PARALLEL_RUNS = 2
 #: Kuerzere Tokens lehnt der Dienst ab. `secrets.token_urlsafe(32)` liefert 43 Zeichen.
 MIN_TOKEN_CHARS = 32
 
-#: Stand frueher als Vorgabe in `.env.example`, ist also oeffentlich bekannt.
+#: Stand frueher als Vorgabe in `.env.example`, ist also oeffentlich bekannt. Gilt auch nicht in
+#: Anfuehrungszeichen, mit Kommentar dahinter oder in anderer Schreibweise.
 EXAMPLE_TOKEN = "hier-ein-langes-zufaelliges-token"
 
 #: Hoechstlaenge eines Transkripts. Ein Diktat ist kein Buch; alles darueber ist ein Fehler.
@@ -72,7 +73,7 @@ class Settings:
         """Warum das Token nicht taugt, ohne seinen Wert; leer = in Ordnung."""
         if not self.token:
             return "fehlt"
-        if self.token == EXAMPLE_TOKEN:
+        if EXAMPLE_TOKEN in self.token.lower():
             return "ist der Beispielwert aus der Vorlage"
         if len(self.token) < MIN_TOKEN_CHARS:
             return f"ist kuerzer als {MIN_TOKEN_CHARS} Zeichen"

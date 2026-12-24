@@ -18,7 +18,8 @@ du ohnehin eingerichtet hast.
 - Einen Rechner, der dauerhaft läuft und aus dem Internet erreichbar ist (VPS, Heimserver mit
   Portfreigabe oder Tailscale). **Python 3.11+** (entwickelt und getestet mit 3.12).
 - Einen eingerichteten Hermes-Agenten auf demselben Rechner, mit laufendem Gateway und einem
-  Messenger-Ziel (getestet mit Telegram). `hermes send --list telegram` muss ein Ziel zeigen.
+  Messenger-Ziel (getestet mit Telegram). `hermes send --list telegram` muss ein Ziel zeigen, und
+  `hermes chat --help` muss `--query-file` kennen (sonst Hermes aktualisieren).
 - TLS davor. Ohne HTTPS geht das Token im Klartext über die Leitung. Ein Reverse-Proxy genügt,
   Beispiele unten.
 - WhisperLoom **3.4.0 oder neuer** auf dem Telefon.
@@ -32,8 +33,9 @@ Der Dienst bindet ausschließlich auf `127.0.0.1` — nach außen führt einzig 
    `hermes send --to telegram:<chat> "[[as_document]] MEDIA:<pfad>"` in den Chat gelegt.
    Das passiert noch während der Anfrage: scheitert es, bekommt die App **503** und kann es
    erneut versuchen. Ohne `[[as_document]]` käme die Datei als normale Nachricht an.
-3. Danach, im Hintergrund: `hermes chat -q "<Auftrag>" -Q` lässt den Agenten arbeiten, und die
-   Antwort geht per `hermes send` in denselben Chat.
+3. Danach, im Hintergrund: `hermes chat --query-file - -Q` lässt den Agenten arbeiten, und die
+   Antwort geht per `hermes send` in denselben Chat. Auftrag und Antwort gehen über stdin, stehen
+   also nicht in der Prozessliste.
 
 Gemessen liegt ein einfacher Auftrag bei rund 16 Sekunden vom Abschicken bis zur Antwort.
 
@@ -68,11 +70,11 @@ Content-Type: application/json
 | 202 | angenommen (`duplicate: true`, wenn die `request_id` schon da war) |
 | 400 | Transkript leer |
 | 401 | Token fehlt, stimmt nicht oder taugt nicht (Beispielwert, unter 32 Zeichen) |
-| 422 | Transkript länger als 20 000 Zeichen |
-| 429 | mehr als 30 Aufträge pro Minute oder schon zwei in Arbeit; die App versucht es selbst erneut |
+| 422 | Transkript länger als 20 000 Zeichen, `request_id` mit anderen Zeichen als Buchstaben, Ziffern, `_` und `-`, ungültiger Text oder `Content-Type: application/json` fehlt |
+| 429 | mehr als 30 Aufträge pro Minute oder schon zwei in Arbeit; die App versucht es rund 150 s lang selbst erneut |
 | 503 | Übergabe gescheitert, Grund im Protokoll — die `request_id` wird wieder freigegeben. Oder derselbe Auftrag wird gerade noch angenommen; die App versucht es selbst erneut |
 
-`GET /health` verrät nichts Geheimes: `{"status": "ok", "configured": true, "pending": 0}`.
+`GET /health` verrät nichts Geheimes: `{"status": "ok", "configured": true}`.
 
 Die `request_id` bleibt über alle Wiederholungen der App gleich; dieselbe Id wird nur einmal
 ausgeführt (eine Stunde lang gemerkt). Scheitert die Übergabe, wird sie wieder freigegeben —
@@ -123,6 +125,9 @@ Caddy (kümmert sich selbst um das Zertifikat):
 hermes-bridge.example.de {
 	encode zstd gzip
 	header X-Robots-Tag "noindex, nofollow, noarchive"
+	request_body {
+		max_size 256KB
+	}
 	reverse_proxy 127.0.0.1:8093
 }
 ```
@@ -131,10 +136,14 @@ nginx, falls schon vorhanden:
 
 ```nginx
 location / {
+    client_max_body_size 256k;
     proxy_pass http://127.0.0.1:8093;
     proxy_set_header Host $host;
 }
 ```
+
+Die Größengrenze hält zu große Anfragen ab, bevor der Dienst sie einliest: er selbst prüft die
+Länge erst danach. Ein Transkript mit 20 000 Zeichen passt gut hinein.
 
 ### In der App eintragen
 
@@ -168,17 +177,27 @@ Der Dienst protokolliert jeden Schritt sichtbar:
 ```
 INFO hermes-bridge: Auftrag abc-123 angenommen, Agent laeuft
 INFO hermes-bridge: Agent fertig (412 Zeichen), stelle zu
-INFO hermes-bridge: Antwort zugestellt an telegram:…
+INFO hermes-bridge: Antwort zugestellt
 INFO hermes-bridge: Auftrag abc-123 beantwortet
 ```
 
 - **„Verbindung prüfen" meldet 401** — Token in `.env` und App stimmen nicht überein. Nach jeder
   Änderung an `.env`: `systemctl --user restart hermes-bridge`.
 - **503 „Hermes nicht erreichbar"** — läuft das Gateway (`systemctl --user status hermes-gateway`)?
-  Zeigt `hermes send --list telegram` ein Ziel?
-- **Dokument kommt an, Antwort nicht** — dann scheiterte der Agentenlauf. Der Auftraggeber bekommt
-  in dem Fall eine Meldung im Chat; Einzelheiten stehen in `~/.hermes/logs/agent.log`. Kam auch die
-  Meldung nicht durch, steht der Grund mit der Auftragsnummer im Protokoll des Dienstes.
+  Zeigt `hermes send --list telegram` ein Ziel? Dieselbe Meldung kommt, wenn die Platte voll ist
+  oder das Verzeichnis für temporäre Dateien nicht beschreibbar ist. Der Grund steht im Protokoll.
+- **429 „Es laufen schon genug Auftraege"** — zwei Läufe sind noch in Arbeit. Die App versucht es rund
+  150 s lang selbst erneut, ein Lauf darf aber bis zu zehn Minuten dauern. Sind beide Plätze so
+  lange belegt, zeigt das Widget einen Fehler. Der Text bleibt erhalten, ein Tipp sendet ihn neu.
+- **Dokument kommt an, Antwort nicht** — dann wurde der Agentenlauf nicht fertig, oder die Antwort
+  ließ sich nicht zustellen. Der Auftraggeber bekommt eine Meldung im Chat, die das unterscheidet:
+  „nicht fertig" heißt, ein Teil kann erledigt sein; „ausgeführt, aber nicht zugestellt" heißt,
+  nicht wiederholen; „konnte nicht bearbeitet werden" heißt, der Agent ist gar nicht gestartet,
+  Wiederholen ist richtig. Einzelheiten stehen in `~/.hermes/logs/agent.log`. Kam auch die Meldung nicht
+  durch, steht der Grund mit der Auftragsnummer im Protokoll des Dienstes.
+- **Der Agent antwortet mit anderem Modell oder anderen Einstellungen** — vielleicht ist
+  `~/.hermes/config.yaml` kaputt. Hermes bricht dann nicht ab, sondern arbeitet mit der letzten
+  guten Sicherung oder mit Vorgabewerten weiter.
 - **Nichts kommt an, das Widget bleibt auf „Wird gesendet …"** — meist fehlt dem Telefon das Netz.
   Ein Tipp auf die Fläche sieht nach, ob der Auftrag noch eingeplant ist, und reiht ihn nötigenfalls
   neu ein.

@@ -54,11 +54,6 @@ class IdempotencyStore:
         for k in abgelaufen:
             del self._seen[k]
 
-    def __len__(self) -> int:
-        with self._lock:
-            self._purge(time.monotonic())
-            return len(self._seen)
-
 
 class RateLimiter:
     """Einfaches Zeitfenster: hoechstens [limit] Anfragen je 60 Sekunden."""
