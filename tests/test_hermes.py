@@ -97,27 +97,26 @@ def test_der_agent_wird_direkt_gefragt(lauf):
     assert hermes.agent_fragen("Bestell Kaffee") == '{"id": "job-7"}'
     assert len(lauf.kommandos) == 1
     kommando = lauf.kommandos[0]
-    assert "chat" in kommando and "-q" in kommando
+    assert "chat" in kommando and kommando[kommando.index("--query-file") + 1] == "-"
     # -Q: nur die Antwort auf stdout, die Sitzungs-Id geht nach stderr.
     assert "-Q" in kommando
 
 
 def test_der_prompt_bekommt_seinen_rahmen(lauf):
     hermes.agent_fragen("Bestell Kaffee")
-    prompt = lauf.kommandos[0][lauf.kommandos[0].index("-q") + 1]
+    (prompt,) = lauf.eingaben
     assert "Bestell Kaffee" in prompt
     assert prompt != "Bestell Kaffee", "der rohe Text darf nicht unveraendert als Prompt rausgehen"
     assert "nachfragen statt raten" in prompt
     assert "IMMER" in prompt, "sonst schweigt der Agent, wenn er nichts Neues zu melden glaubt"
 
 
-def test_das_transkript_ist_ein_einziges_argument(lauf):
-    """Keine Shell dazwischen: das Transkript kann kein Kommando werden."""
+def test_das_transkript_ist_kein_argument(lauf):
+    """Weder Shell noch Argument: das Transkript kann kein Kommando und keine Option werden."""
     boesartig = "Test\"; rm -rf /; echo \""
     hermes.agent_fragen(boesartig)
-    kommando = lauf.kommandos[0]
-    treffer = [a for a in kommando if boesartig in a]
-    assert len(treffer) == 1, "das Transkript muss genau EIN argv-Element sein"
+    assert not any(boesartig in a for a in lauf.kommandos[0])
+    assert boesartig in lauf.eingaben[0]
 
 
 def test_werkzeug_vorschauen_landen_nicht_im_chat(monkeypatch):
@@ -141,7 +140,7 @@ def test_ohne_marken_kommt_lieber_alles_an_als_nichts(monkeypatch):
 
 def test_der_rahmen_verlangt_die_marken(lauf):
     hermes.agent_fragen("Kauf Milch")
-    prompt = lauf.kommandos[0][lauf.kommandos[0].index("-q") + 1]
+    (prompt,) = lauf.eingaben
     assert hermes.MARKE_START in prompt and hermes.MARKE_ENDE in prompt
 
 

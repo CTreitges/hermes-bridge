@@ -15,6 +15,7 @@ import threading
 from typing import Annotated
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -46,7 +47,8 @@ plaetze = threading.BoundedSemaphore(config.MAX_PARALLEL_RUNS)
 
 class Task(BaseModel):
     transcript: str = Field(max_length=config.MAX_TRANSCRIPT_CHARS)
-    request_id: str = Field(min_length=1, max_length=200)
+    # Steht in jeder Protokollzeile: ein Zeilenumbruch darin koennte Zeilen vortaeuschen.
+    request_id: str = Field(min_length=1, max_length=200, pattern=r"^[A-Za-z0-9_-]+$")
     recorded_at: str = Field(default="", max_length=64)
     duration_ms: int = Field(default=0, ge=0)
     source: str = Field(default="widget", max_length=32)
@@ -75,10 +77,21 @@ async def _auth_fehler(_: Request, exc: PermissionError) -> JSONResponse:
     return fehler(401, str(exc))
 
 
+# Context7: fastapi (Handling Errors, "Override request validation exceptions")
+@app.exception_handler(RequestValidationError)
+async def _eingabe_fehler(_: Request, exc: RequestValidationError) -> JSONResponse:
+    """422 ohne die Eingabe: die Vorgabe von FastAPI schickt sie zurueck und scheitert mit 500,
+    wenn sie sich nicht als JSON schreiben laesst (einzelnes Surrogat, NaN)."""
+    return JSONResponse(
+        status_code=422,
+        content={"detail": [{k: f[k] for k in ("type", "loc", "msg")} for f in exc.errors()]},
+    )
+
+
 @app.get("/health")
 def health() -> dict[str, object]:
     """Fuer den Health-Check nach dem Deploy. Verraet nichts Geheimes."""
-    return {"status": "ok", "configured": config.settings().configured, "pending": len(store)}
+    return {"status": "ok", "configured": config.settings().configured}
 
 
 @app.post("/v1/task", status_code=202)

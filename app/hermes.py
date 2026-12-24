@@ -220,12 +220,14 @@ def agent_fragen(transcript: str) -> str:
     braucht gemessen rund 11 s.
 
     `-Q` laesst nur die Antwort auf stdout; die Sitzungs-Id geht nach stderr.
-    Das Transkript steht als EIN argv-Element in der Liste — es wird keine Shell
-    dazwischengeschaltet, also kann daraus kein Kommando werden.
+    Das Transkript geht ueber stdin: als Argument staende es in der Prozessliste, fuer jedes
+    Konto auf dem Rechner lesbar. Und es wird keine Shell dazwischengeschaltet, also kann
+    daraus kein Kommando werden.
     """
     try:
         ergebnis = _run(
-            [str(config.HERMES_CLI), "chat", "-q", PROMPT_RAHMEN.format(transcript=transcript), "-Q"],
+            [str(config.HERMES_CLI), "chat", "--query-file", "-", "-Q"],
+            stdin=PROMPT_RAHMEN.format(transcript=transcript),
             timeout=config.AGENT_TIMEOUT_S,
             cwd=config.AGENT_WORKDIR,
         )
@@ -308,5 +310,5 @@ def beantworten(transcript: str, chat_id: str) -> str:
         except Exception as zweiter:
             log.error("Auch die Fehlermeldung kam nicht durch: %s: %s", type(zweiter).__name__, zweiter)
         raise
-    log.info("Antwort zugestellt an telegram:%s", chat_id)
+    log.info("Antwort zugestellt")
     return antwort
