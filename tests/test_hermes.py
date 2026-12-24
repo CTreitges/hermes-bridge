@@ -193,7 +193,7 @@ def test_die_antwort_geht_als_nachricht_nicht_als_dokument(lauf):
     argumente = " ".join(lauf.kommandos[0])
     assert "telegram:4242" in argumente
     assert "[[as_document]]" not in argumente, "die Antwort ist eine Nachricht, kein Dokument"
-    assert "Der Kaffee ist bestellt." in argumente
+    assert lauf.eingaben == ["Der Kaffee ist bestellt."]
 
 
 # --- Beide Schritte zusammen ---------------------------------------------
@@ -216,7 +216,7 @@ def test_scheitert_der_agent_erfaehrt_es_der_auftraggeber(monkeypatch):
     aufrufe = []
 
     def wechselhaft(cmd, **kw):
-        aufrufe.append(cmd)
+        aufrufe.append((cmd, kw.get("input")))
         if "chat" in cmd:
             return subprocess.CompletedProcess(cmd, 1, "", "kein Modell erreichbar")
         return subprocess.CompletedProcess(cmd, 0, "", "")
@@ -226,17 +226,17 @@ def test_scheitert_der_agent_erfaehrt_es_der_auftraggeber(monkeypatch):
         hermes.beantworten("Mach das Licht an", "4242")
 
     assert len(aufrufe) == 2, "nach dem Fehlschlag muss eine Meldung rausgehen"
-    meldung = " ".join(aufrufe[1])
-    assert "telegram:4242" in meldung
+    kommando, meldung = aufrufe[1]
+    assert "telegram:4242" in kommando
     assert "konnte nicht bearbeitet werden" in meldung
 
 
-def test_die_datei_bleibt_nicht_liegen(lauf, monkeypatch, tmp_path):
+def test_die_datei_bleibt_nicht_liegen(lauf, monkeypatch):
     gemerkt = {}
     original = hermes.dokument_schreiben
 
-    def merken(transcript, recorded_at, duration_ms, ordner=None):
-        pfad = original(transcript, recorded_at, duration_ms, tmp_path)
+    def merken(transcript, recorded_at, duration_ms, ordner):
+        pfad = original(transcript, recorded_at, duration_ms, ordner)
         gemerkt["pfad"] = pfad
         return pfad
 

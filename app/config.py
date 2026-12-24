@@ -26,6 +26,16 @@ IDEMPOTENCY_TTL_S = 3600
 #: Grosszuegig, aber vorhanden — ein durchgedrehtes Widget soll Hermes nicht fluten.
 RATE_LIMIT_PER_MIN = 30
 
+#: So viele Auftraege duerfen gleichzeitig in Arbeit sein; jeder startet einen eigenen Agenten.
+#: Darueber gibt es sofort 429, die App versucht es dann spaeter von selbst erneut.
+MAX_PARALLEL_RUNS = 2
+
+#: Kuerzere Tokens lehnt der Dienst ab. `secrets.token_urlsafe(32)` liefert 43 Zeichen.
+MIN_TOKEN_CHARS = 32
+
+#: Stand frueher als Vorgabe in `.env.example`, ist also oeffentlich bekannt.
+EXAMPLE_TOKEN = "hier-ein-langes-zufaelliges-token"
+
 #: Hoechstlaenge eines Transkripts. Ein Diktat ist kein Buch; alles darueber ist ein Fehler.
 MAX_TRANSCRIPT_CHARS = 20_000
 
@@ -54,8 +64,19 @@ class Settings:
     chat_id: str
 
     @property
+    def token_problem(self) -> str:
+        """Warum das Token nicht taugt, ohne seinen Wert; leer = in Ordnung."""
+        if not self.token:
+            return "fehlt"
+        if self.token == EXAMPLE_TOKEN:
+            return "ist der Beispielwert aus der Vorlage"
+        if len(self.token) < MIN_TOKEN_CHARS:
+            return f"ist kuerzer als {MIN_TOKEN_CHARS} Zeichen"
+        return ""
+
+    @property
     def configured(self) -> bool:
-        return bool(self.token)
+        return not self.token_problem
 
 
 def load_env(path: Path | None = None) -> None:

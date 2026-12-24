@@ -1,11 +1,13 @@
 """Die HTTP-Schicht. Hermes wird durchgehend ersetzt — im Test wird NIE echt zugestellt."""
 
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app import hermes, main
 
-TOKEN = "test-token-geheim"
+TOKEN = os.environ["BRIDGE_TOKEN"]
 KOPF = {"Authorization": f"Bearer {TOKEN}"}
 
 
@@ -138,7 +140,8 @@ def test_hermes_fehler_503_und_keine_halbe_zustellung(client, monkeypatch):
 
     antwort = client.post("/v1/task", json=auftrag(request_id="kaputt"), headers=KOPF)
     assert antwort.status_code == 503
-    assert "Gateway antwortet nicht" in antwort.json()["detail"]
+    assert "nicht erreichbar" in antwort.json()["detail"]
+    assert "Gateway antwortet nicht" not in antwort.text, "der Grund steht im Protokoll, nicht in der Antwort"
 
 
 def test_nach_einem_fehler_darf_die_app_es_erneut_versuchen(client, monkeypatch, aufrufe):

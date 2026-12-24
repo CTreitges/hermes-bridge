@@ -67,10 +67,10 @@ Content-Type: application/json
 |---|---|
 | 202 | angenommen (`duplicate: true`, wenn die `request_id` schon da war) |
 | 400 | Transkript leer |
-| 401 | Token fehlt oder stimmt nicht |
+| 401 | Token fehlt, stimmt nicht oder taugt nicht (Beispielwert, unter 32 Zeichen) |
 | 422 | Transkript länger als 20 000 Zeichen |
-| 429 | mehr als 30 Aufträge pro Minute |
-| 503 | Hermes nicht erreichbar — die `request_id` wird wieder freigegeben |
+| 429 | mehr als 30 Aufträge pro Minute oder schon zwei in Arbeit; die App versucht es selbst erneut |
+| 503 | Übergabe gescheitert, Grund im Protokoll — die `request_id` wird wieder freigegeben |
 
 `GET /health` verrät nichts Geheimes: `{"status": "ok", "configured": true, "pending": 0}`.
 
@@ -106,8 +106,8 @@ systemctl --user daemon-reload && systemctl --user enable --now hermes-bridge
 curl -s localhost:8093/health
 ```
 
-Läuft der Dienst schon, bevor das Token da ist, ist das in Ordnung: ohne `BRIDGE_TOKEN`
-beantwortet er jeden Auftrag mit 401 und meldet `"configured": false`.
+Läuft der Dienst schon, bevor das Token da ist, ist das in Ordnung: ohne brauchbares `BRIDGE_TOKEN`
+beantwortet er jeden Auftrag mit 401, meldet `"configured": false` und nennt den Grund im Protokoll.
 
 ### TLS davor
 
@@ -143,11 +143,11 @@ Alles Geheime steht in `.env`, nichts davon im Repo:
 
 | Schlüssel | Pflicht | Bedeutung |
 |---|---|---|
-| `BRIDGE_TOKEN` | ja | Was die App im `Authorization`-Header mitschickt. Lang und zufällig. |
+| `BRIDGE_TOKEN` | ja | Was die App im `Authorization`-Header mitschickt. Zufällig, mindestens 32 Zeichen. |
 | `HERMES_CHAT_ID` | nein | Ziel-Chat. Leer = zur Laufzeit von Hermes erfragen (steht dann in keiner Datei). |
 
 Pfade und Grenzwerte stehen in `app/config.py`: Hermes-Verzeichnis, Zeitlimits
-(`AGENT_TIMEOUT_S` = 600 s für den Agentenlauf, 30 s für die kurzen Aufrufe),
+(`AGENT_TIMEOUT_S` = 600 s für den Agentenlauf, 30 s für die kurzen Aufrufe), gleichzeitige Läufe,
 Idempotenz-Dauer, Rate-Limit, Höchstlänge des Transkripts.
 
 ## Wenn etwas nicht klappt
@@ -171,7 +171,8 @@ INFO hermes-bridge: Auftrag abc-123 beantwortet
 - **503 „Hermes nicht erreichbar"** — läuft das Gateway (`systemctl --user status hermes-gateway`)?
   Zeigt `hermes send --list telegram` ein Ziel?
 - **Dokument kommt an, Antwort nicht** — dann scheiterte der Agentenlauf. Der Auftraggeber bekommt
-  in dem Fall eine Meldung im Chat; Einzelheiten stehen in `~/.hermes/logs/agent.log`.
+  in dem Fall eine Meldung im Chat; Einzelheiten stehen in `~/.hermes/logs/agent.log`. Kam auch die
+  Meldung nicht durch, steht der Grund mit der Auftragsnummer im Protokoll des Dienstes.
 - **Nichts kommt an, das Widget bleibt auf „Wird gesendet …"** — meist fehlt dem Telefon das Netz.
   Ein Tipp auf die Fläche sieht nach, ob der Auftrag noch eingeplant ist, und reiht ihn nötigenfalls
   neu ein.
