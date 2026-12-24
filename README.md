@@ -70,7 +70,7 @@ Content-Type: application/json
 | 202 | angenommen (`duplicate: true`, wenn die `request_id` schon da war) |
 | 400 | Transkript leer |
 | 401 | Token fehlt, stimmt nicht oder taugt nicht (Beispielwert, unter 32 Zeichen) |
-| 422 | Transkript länger als 20 000 Zeichen, `request_id` mit anderen Zeichen als Buchstaben, Ziffern, `_` und `-`, oder ungültiger Text |
+| 422 | Transkript länger als 20 000 Zeichen, `request_id` mit anderen Zeichen als Buchstaben, Ziffern, `_` und `-`, ungültiger Text oder `Content-Type: application/json` fehlt |
 | 429 | mehr als 30 Aufträge pro Minute oder schon zwei in Arbeit; die App versucht es rund 150 s lang selbst erneut |
 | 503 | Übergabe gescheitert, Grund im Protokoll — die `request_id` wird wieder freigegeben. Oder derselbe Auftrag wird gerade noch angenommen; die App versucht es selbst erneut |
 
@@ -190,10 +190,14 @@ INFO hermes-bridge: Auftrag abc-123 beantwortet
   150 s lang selbst erneut, ein Lauf darf aber bis zu zehn Minuten dauern. Sind beide Plätze so
   lange belegt, zeigt das Widget einen Fehler. Der Text bleibt erhalten, ein Tipp sendet ihn neu.
 - **Dokument kommt an, Antwort nicht** — dann wurde der Agentenlauf nicht fertig, oder die Antwort
-  ließ sich nicht zustellen. Der Auftraggeber bekommt eine Meldung im Chat, die beides unterscheidet:
+  ließ sich nicht zustellen. Der Auftraggeber bekommt eine Meldung im Chat, die das unterscheidet:
   „nicht fertig" heißt, ein Teil kann erledigt sein; „ausgeführt, aber nicht zugestellt" heißt,
-  nicht wiederholen. Einzelheiten stehen in `~/.hermes/logs/agent.log`. Kam auch die Meldung nicht
+  nicht wiederholen; „konnte nicht bearbeitet werden" heißt, der Agent ist gar nicht gestartet,
+  Wiederholen ist richtig. Einzelheiten stehen in `~/.hermes/logs/agent.log`. Kam auch die Meldung nicht
   durch, steht der Grund mit der Auftragsnummer im Protokoll des Dienstes.
+- **Der Agent antwortet mit anderem Modell oder anderen Einstellungen** — vielleicht ist
+  `~/.hermes/config.yaml` kaputt. Hermes bricht dann nicht ab, sondern arbeitet mit der letzten
+  guten Sicherung oder mit Vorgabewerten weiter.
 - **Nichts kommt an, das Widget bleibt auf „Wird gesendet …"** — meist fehlt dem Telefon das Netz.
   Ein Tipp auf die Fläche sieht nach, ob der Auftrag noch eingeplant ist, und reiht ihn nötigenfalls
   neu ein.
