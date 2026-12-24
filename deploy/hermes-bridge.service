@@ -14,6 +14,12 @@ EnvironmentFile=-/home/chris/hermes-bridge/.env
 ExecStart=/home/chris/hermes-bridge/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8093
 Restart=on-failure
 RestartSec=3
+# Notbremse fuer den ganzen Rechner: der Agent und alles, was er startet, zaehlt mit. Die Werte
+# sind Richtwerte fuer zwei gleichzeitige Laeufe, nicht gemessen; an den eigenen Rechner anpassen.
+# OOMPolicy=continue: wird es eng, stirbt der groesste Prozess und nicht der ganze Dienst.
+MemoryMax=4G
+TasksMax=512
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target
