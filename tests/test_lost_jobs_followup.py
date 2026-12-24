@@ -155,6 +155,8 @@ def test_unfertiger_lauf_wird_ehrlich_gemeldet(client, ersatz, monkeypatch, chat
     assert erwartet in nachricht
     assert "nicht bearbeitet" not in nachricht
     assert "arbeitet nicht weiter" in nachricht and "schon erledigt sein" in nachricht
+    # Hermes startet Befehle in eigenen Sitzungen; die erreicht das Ende der Gruppe nicht immer.
+    assert "koennen aber noch laufen" in nachricht
 
 
 # --- Kein Pfad vom Server im Chat ---------------------------------------------------------

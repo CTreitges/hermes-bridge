@@ -81,7 +81,8 @@ es erst, wenn die Übergabe geglückt ist: vorher könnte der erste Versuch noch
 
 Nach dem Zeitlimit beendet der Dienst den Agenten samt allem, was in dessen Prozessgruppe läuft.
 Wird ein Lauf nicht fertig (Zeitlimit, Abbruch, leere Antwort), sagt die Meldung im Chat, dass ein
-Teil schon erledigt sein kann. Fehlertexte und Pfade stehen nur im Protokoll.
+Teil schon erledigt sein kann und dass vom Agenten gestartete Befehle noch laufen können. In den
+Meldungen des Dienstes stehen keine Fehlertexte und Pfade von Hermes, die gibt es im Protokoll.
 
 Ein leeres Transkript beantwortet der Dienst mit 400, **nachdem** er das Token geprüft hat.
 Genau darauf baut „Verbindung prüfen" in der App: 400 heißt „erreichbar und Token stimmt",

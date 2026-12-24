@@ -82,7 +82,8 @@ FEHLER_NACHRICHT = "Dein Sprachauftrag konnte nicht bearbeitet werden: {grund}"
 #: Was im Chat steht, wenn der Agent angefangen hat, aber nicht fertig wurde. Was er bis dahin
 #: getan hat, weiss die Bridge nicht; "nicht bearbeitet" waere geraten und verleitete zum Wiederholen.
 UNFERTIG_NACHRICHT = (
-    "Dein Sprachauftrag wurde nicht fertig: {grund}. Der Agent arbeitet nicht weiter daran. "
+    "Dein Sprachauftrag wurde nicht fertig: {grund}. Der Agent arbeitet nicht weiter daran, von ihm "
+    "gestartete Befehle koennen aber noch laufen. "
     "Ein Teil kann schon erledigt sein, sieh bitte nach, bevor du ihn wiederholst."
 )
 
