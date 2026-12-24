@@ -95,6 +95,11 @@ def task(
     # Reservieren VOR der Bearbeitung: zwei gleichzeitige Retries derselben Id duerfen
     # nicht beide durchlaufen. Und vor dem Platz: ein Retry eines laufenden Auftrags ist kein neuer.
     if not store.claim(auftrag.request_id):
+        if not store.confirmed(auftrag.request_id):
+            # Der erste Versuch wird gerade noch uebergeben (oder ist eben gescheitert). Ein 202
+            # waere eine Zusage, die er noch brechen kann: die App loeschte den Auftrag dann.
+            log.info("Auftrag %s wird gerade angenommen, Wiederholung vertroestet", auftrag.request_id)
+            return fehler(503, "Der Auftrag wird gerade angenommen — gleich noch einmal versuchen")
         log.info("Auftrag %s war schon da — nichts wiederholt", auftrag.request_id)
         return JSONResponse(
             status_code=202,
@@ -129,6 +134,7 @@ def task(
     # so lange auf die Bestaetigung warten. Scheitert er, erfaehrt es der Auftraggeber
     # im Chat (hermes.beantworten), nicht die App — sie ist da laengst fertig.
     hintergrund.add_task(_bearbeiten, auftrag.request_id, text, chat_id)
+    store.confirm(auftrag.request_id)
 
     log.info("Auftrag %s angenommen, Agent laeuft", auftrag.request_id)
     return JSONResponse(

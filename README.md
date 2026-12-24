@@ -70,13 +70,19 @@ Content-Type: application/json
 | 401 | Token fehlt, stimmt nicht oder taugt nicht (Beispielwert, unter 32 Zeichen) |
 | 422 | Transkript länger als 20 000 Zeichen |
 | 429 | mehr als 30 Aufträge pro Minute oder schon zwei in Arbeit; die App versucht es selbst erneut |
-| 503 | Übergabe gescheitert, Grund im Protokoll — die `request_id` wird wieder freigegeben |
+| 503 | Übergabe gescheitert, Grund im Protokoll — die `request_id` wird wieder freigegeben. Oder derselbe Auftrag wird gerade noch angenommen; die App versucht es selbst erneut |
 
 `GET /health` verrät nichts Geheimes: `{"status": "ok", "configured": true, "pending": 0}`.
 
 Die `request_id` bleibt über alle Wiederholungen der App gleich; dieselbe Id wird nur einmal
 ausgeführt (eine Stunde lang gemerkt). Scheitert die Übergabe, wird sie wieder freigegeben —
-sonst wäre der Auftrag eine Stunde gesperrt, obwohl nichts passiert ist.
+sonst wäre der Auftrag eine Stunde gesperrt, obwohl nichts passiert ist. `duplicate: true` gibt
+es erst, wenn die Übergabe geglückt ist: vorher könnte der erste Versuch noch scheitern.
+
+Nach dem Zeitlimit beendet der Dienst den Agenten samt allem, was in dessen Prozessgruppe läuft.
+Wird ein Lauf nicht fertig (Zeitlimit, Abbruch, leere Antwort), sagt die Meldung im Chat, dass ein
+Teil schon erledigt sein kann und dass vom Agenten gestartete Befehle noch laufen können. In den
+Meldungen des Dienstes stehen keine Fehlertexte und Pfade von Hermes, die gibt es im Protokoll.
 
 Ein leeres Transkript beantwortet der Dienst mit 400, **nachdem** er das Token geprüft hat.
 Genau darauf baut „Verbindung prüfen" in der App: 400 heißt „erreichbar und Token stimmt",

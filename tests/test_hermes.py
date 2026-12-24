@@ -1,4 +1,4 @@
-"""Die Uebergabe an Hermes. `subprocess.run` ist durchgehend ersetzt — im Test wird NIE
+"""Die Uebergabe an Hermes. `hermes._starten` ist durchgehend ersetzt — im Test wird NIE
 ein echtes Kommando ausgefuehrt, weder `hermes send` noch ein Cron-Job."""
 
 import ast
@@ -35,7 +35,7 @@ class FalscherLauf:
 @pytest.fixture
 def lauf(monkeypatch):
     f = FalscherLauf(stdout=json.dumps({"id": "job-7"}))
-    monkeypatch.setattr(subprocess, "run", f)
+    monkeypatch.setattr(hermes, "_starten", f)
     return f
 
 
@@ -48,13 +48,13 @@ def test_konfigurierte_chat_id_fragt_hermes_gar_nicht(lauf):
 
 def test_ohne_konfiguration_wird_hermes_gefragt(monkeypatch):
     f = FalscherLauf(stdout="telegram:\n  telegram:Christof Treitges  [123456789]\n")
-    monkeypatch.setattr(subprocess, "run", f)
+    monkeypatch.setattr(hermes, "_starten", f)
     assert hermes.resolve_chat_id("") == "123456789"
     assert f.mit("--list")
 
 
 def test_ohne_telegram_ziel_ein_klarer_fehler(monkeypatch):
-    monkeypatch.setattr(subprocess, "run", FalscherLauf(stdout="telegram:\n  (keine)\n"))
+    monkeypatch.setattr(hermes, "_starten", FalscherLauf(stdout="telegram:\n  (keine)\n"))
     with pytest.raises(hermes.HermesError, match="kein Telegram-Ziel"):
         hermes.resolve_chat_id("")
 
@@ -84,7 +84,7 @@ def test_zustellung_nutzt_as_document(lauf, tmp_path):
 
 
 def test_fehlgeschlagene_zustellung_wirft(monkeypatch, tmp_path):
-    monkeypatch.setattr(subprocess, "run", FalscherLauf(returncode=1, stderr="kein Bot-Token"))
+    monkeypatch.setattr(hermes, "_starten", FalscherLauf(returncode=1, stderr="kein Bot-Token"))
     pfad = tmp_path / "x.md"
     pfad.write_text("hallo", encoding="utf-8")
     with pytest.raises(hermes.HermesError, match="nicht zugestellt"):
@@ -130,12 +130,12 @@ def test_werkzeug_vorschauen_landen_nicht_im_chat(monkeypatch):
         "@@ -1,3 +1,3 @@\n zeile eins\n-zeile zwei\n+zeile ZWEI\n zeile drei\n"
         f"{hermes.MARKE_START}\nErledigt — 'zwei' wurde zu 'ZWEI' geaendert.\n{hermes.MARKE_ENDE}\n"
     )
-    monkeypatch.setattr(subprocess, "run", FalscherLauf(stdout=ausgabe))
+    monkeypatch.setattr(hermes, "_starten", FalscherLauf(stdout=ausgabe))
     assert hermes.agent_fragen("x") == "Erledigt — 'zwei' wurde zu 'ZWEI' geaendert."
 
 
 def test_ohne_marken_kommt_lieber_alles_an_als_nichts(monkeypatch):
-    monkeypatch.setattr(subprocess, "run", FalscherLauf(stdout="  Einfach eine Antwort.  \n"))
+    monkeypatch.setattr(hermes, "_starten", FalscherLauf(stdout="  Einfach eine Antwort.  \n"))
     assert hermes.agent_fragen("x") == "Einfach eine Antwort."
 
 
@@ -154,7 +154,7 @@ def test_der_agent_arbeitet_nicht_im_verzeichnis_des_dienstes(monkeypatch):
         gesehen["cwd"] = kw.get("cwd")
         return subprocess.CompletedProcess(cmd, 0, "Antwort", "")
 
-    monkeypatch.setattr(subprocess, "run", merken)
+    monkeypatch.setattr(hermes, "_starten", merken)
     hermes.agent_fragen("x")
     dienst = Path(hermes.__file__).parent.parent
     assert gesehen["cwd"] is not None, "ohne cwd erbt der Agent das Verzeichnis des Dienstes"
@@ -163,13 +163,13 @@ def test_der_agent_arbeitet_nicht_im_verzeichnis_des_dienstes(monkeypatch):
 
 def test_leere_antwort_ist_ein_fehler(monkeypatch):
     """Sonst kaeme beim Auftraggeber eine leere Nachricht an."""
-    monkeypatch.setattr(subprocess, "run", FalscherLauf(stdout="   \n"))
+    monkeypatch.setattr(hermes, "_starten", FalscherLauf(stdout="   \n"))
     with pytest.raises(hermes.HermesError, match="nichts geantwortet"):
         hermes.agent_fragen("x")
 
 
 def test_abgebrochener_agent_wirft(monkeypatch):
-    monkeypatch.setattr(subprocess, "run", FalscherLauf(returncode=1, stderr="kein Modell erreichbar"))
+    monkeypatch.setattr(hermes, "_starten", FalscherLauf(returncode=1, stderr="kein Modell erreichbar"))
     with pytest.raises(hermes.HermesError, match="abgebrochen"):
         hermes.agent_fragen("x")
 
@@ -182,7 +182,7 @@ def test_der_agent_bekommt_mehr_zeit_als_die_kurzen_aufrufe(monkeypatch):
         gesehen["timeout"] = kw.get("timeout")
         return subprocess.CompletedProcess(cmd, 0, "Antwort", "")
 
-    monkeypatch.setattr(subprocess, "run", merken)
+    monkeypatch.setattr(hermes, "_starten", merken)
     hermes.agent_fragen("x")
     assert gesehen["timeout"] == config.AGENT_TIMEOUT_S
     assert config.AGENT_TIMEOUT_S > config.HERMES_TIMEOUT_S
@@ -221,14 +221,15 @@ def test_scheitert_der_agent_erfaehrt_es_der_auftraggeber(monkeypatch):
             return subprocess.CompletedProcess(cmd, 1, "", "kein Modell erreichbar")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr(subprocess, "run", wechselhaft)
+    monkeypatch.setattr(hermes, "_starten", wechselhaft)
     with pytest.raises(hermes.HermesError):
         hermes.beantworten("Mach das Licht an", "4242")
 
     assert len(aufrufe) == 2, "nach dem Fehlschlag muss eine Meldung rausgehen"
     kommando, meldung = aufrufe[1]
     assert "telegram:4242" in kommando
-    assert "konnte nicht bearbeitet werden" in meldung
+    assert "nicht fertig" in meldung and "Exit 1" in meldung
+    assert "kein Modell erreichbar" not in meldung, "Fehlertexte von Hermes koennen Pfade enthalten"
 
 
 def test_die_datei_bleibt_nicht_liegen(lauf, monkeypatch):

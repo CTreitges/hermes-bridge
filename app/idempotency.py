@@ -7,8 +7,8 @@ import time
 
 
 class IdempotencyStore:
-    """`request_id` -> Ablaufzeitpunkt. Klein genug fuer den Speicher, gross genug fuer
-    einen Funkloch-Retry.
+    """`request_id` -> Ablaufzeitpunkt und ob die Uebergabe geglueckt ist. Klein genug fuer den
+    Speicher, gross genug fuer einen Funkloch-Retry.
 
     Bewusst ohne Persistenz: ein Neustart des Dienstes ist selten genug, und ein doppelt
     zugestellter Auftrag danach ist ein kleineres Uebel als eine Datei, die mitwaechst.
@@ -16,7 +16,7 @@ class IdempotencyStore:
 
     def __init__(self, ttl_s: int) -> None:
         self._ttl_s = ttl_s
-        self._seen: dict[str, float] = {}
+        self._seen: dict[str, tuple[float, bool]] = {}
         self._lock = threading.Lock()
 
     def claim(self, request_id: str, now: float | None = None) -> bool:
@@ -30,8 +30,18 @@ class IdempotencyStore:
             self._purge(stamp)
             if request_id in self._seen:
                 return False
-            self._seen[request_id] = stamp + self._ttl_s
+            self._seen[request_id] = (stamp + self._ttl_s, False)
             return True
+
+    def confirm(self, request_id: str) -> None:
+        """Die Uebergabe ist geglueckt: ab jetzt darf ein Retry "schon angenommen" hoeren."""
+        with self._lock:
+            if request_id in self._seen:
+                self._seen[request_id] = (self._seen[request_id][0], True)
+
+    def confirmed(self, request_id: str) -> bool:
+        with self._lock:
+            return self._seen.get(request_id, (0.0, False))[1]
 
     def release(self, request_id: str) -> None:
         """Gibt eine Reservierung zurueck — nach einem Fehlschlag, damit die App es
@@ -40,7 +50,7 @@ class IdempotencyStore:
             self._seen.pop(request_id, None)
 
     def _purge(self, now: float) -> None:
-        abgelaufen = [k for k, ende in self._seen.items() if ende <= now]
+        abgelaufen = [k for k, (ende, _) in self._seen.items() if ende <= now]
         for k in abgelaufen:
             del self._seen[k]
 

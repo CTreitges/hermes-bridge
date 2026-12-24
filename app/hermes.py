@@ -19,8 +19,10 @@ from __future__ import annotations
 import logging
 import os
 import re
+import signal
 import subprocess
 import tempfile
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -30,7 +32,23 @@ log = logging.getLogger("hermes-bridge")
 
 
 class HermesError(RuntimeError):
-    """Hermes war nicht erreichbar oder hat den Auftrag abgelehnt."""
+    """Hermes war nicht erreichbar oder hat den Auftrag abgelehnt.
+
+    `meldung` ist fuer Menschen und darf in den Chat. `einzelheiten` (Fehlertext von Hermes, Pfade)
+    stehen nur in `str(...)` und damit im Protokoll.
+    """
+
+    def __init__(self, meldung: str, einzelheiten: object = "") -> None:
+        super().__init__(f"{meldung}: {einzelheiten}" if einzelheiten else meldung)
+        self.meldung = meldung
+
+
+class Zeitablauf(HermesError):
+    """Hermes wurde nach dem Zeitlimit beendet."""
+
+
+class LaufUnfertig(HermesError):
+    """Der Agent war schon an der Arbeit, kam aber nicht zu einer Antwort."""
 
 
 #: Rahmen um das Transkript. An EINER Stelle, nicht im Code verstreut.
@@ -61,6 +79,14 @@ PROMPT_RAHMEN = (
 #: Was im Chat steht, wenn der Agent den Auftrag nicht bearbeiten konnte.
 FEHLER_NACHRICHT = "Dein Sprachauftrag konnte nicht bearbeitet werden: {grund}"
 
+#: Was im Chat steht, wenn der Agent angefangen hat, aber nicht fertig wurde. Was er bis dahin
+#: getan hat, weiss die Bridge nicht; "nicht bearbeitet" waere geraten und verleitete zum Wiederholen.
+UNFERTIG_NACHRICHT = (
+    "Dein Sprachauftrag wurde nicht fertig: {grund}. Der Agent arbeitet nicht weiter daran, von ihm "
+    "gestartete Befehle koennen aber noch laufen. "
+    "Ein Teil kann schon erledigt sein, sieh bitte nach, bevor du ihn wiederholst."
+)
+
 #: Was im Chat steht, wenn der Agent fertig ist, seine Antwort aber nicht ankam. Bewusst anders:
 #: der Auftrag IST ausgefuehrt, ihn zu wiederholen waere falsch.
 ANTWORT_VERLOREN = "Dein Sprachauftrag wurde ausgefuehrt, aber die Antwort liess sich nicht zustellen: {grund}"
@@ -70,26 +96,67 @@ DOKUMENT_KOPF = "# Sprachauftrag {stamp}\n\nAufgenommen: {recorded_at}\nDauer: {
 _CHAT_ID_MUSTER = re.compile(r"\[(\d+)\]")
 
 
+def _gruppe_beenden(proc: subprocess.Popen[str]) -> None:
+    """Beendet genau die Gruppe, die [_starten] fuer diesen Aufruf angelegt hat.
+
+    Erst SIGTERM: Hermes startet Befehle in eigenen Gruppen und stoppt sie dann selbst. Danach
+    SIGKILL fuer alles, was in der Gruppe noch lebt. Der Prozess wird bis dahin nicht abgeholt
+    (WNOWAIT): so lange kann seine Nummer an niemand anderen vergeben sein.
+    """
+    if proc.returncode is not None:  # schon abgeholt, die Nummer gehoert uns nicht mehr
+        return
+    os.killpg(proc.pid, signal.SIGTERM)
+    ende = time.monotonic() + config.BEENDEN_FRIST_S
+    while time.monotonic() < ende:
+        if os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT):
+            break
+        time.sleep(0.05)
+    os.killpg(proc.pid, signal.SIGKILL)
+    proc.wait()
+
+
+def _starten(
+    cmd: list[str], *, input: str | None, timeout: float, cwd: Path | None, env: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
+    """Wie `subprocess.run`, aber in eigener Prozessgruppe, die beim Zeitlimit ganz endet."""
+    with subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        encoding="utf-8",
+        # Ein kaputtes Zeichen in der Ausgabe darf nicht die ganze Antwort kosten.
+        errors="replace",
+        cwd=cwd,
+        env=env,
+        start_new_session=True,
+    ) as proc:
+        try:
+            stdout, stderr = proc.communicate(input, timeout=timeout)
+        except BaseException:
+            _gruppe_beenden(proc)
+            raise
+        return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+
+
 def _run(
     cmd: list[str], *, stdin: str | None = None, timeout: int | None = None, cwd: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(
+        return _starten(
             cmd,
             input=stdin,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
             timeout=timeout or config.HERMES_TIMEOUT_S,
             cwd=cwd,
             # Der Agent braucht das Token der Bridge nicht, also bekommt er es auch nicht vererbt.
             env={k: v for k, v in os.environ.items() if k != "BRIDGE_TOKEN"},
-            check=False,
         )
-    except FileNotFoundError as e:  # Hermes nicht installiert
-        raise HermesError(f"Hermes nicht gefunden: {e}") from e
+    except FileNotFoundError as e:
+        if cwd is not None and not cwd.is_dir():
+            raise HermesError("Das Arbeitsverzeichnis des Agenten fehlt", e) from e
+        raise HermesError("Hermes nicht gefunden", e) from e
     except subprocess.TimeoutExpired as e:
-        raise HermesError("Hermes hat nicht rechtzeitig geantwortet") from e
+        raise Zeitablauf("Hermes hat nicht rechtzeitig geantwortet") from e
 
 
 def resolve_chat_id(configured: str = "") -> str:
@@ -141,7 +208,7 @@ def dokument_zustellen(pfad: Path, chat_id: str) -> None:
         f"[[as_document]] MEDIA:{pfad}",
     ])
     if ergebnis.returncode != 0:
-        raise HermesError(f"Dokument nicht zugestellt (Exit {ergebnis.returncode}): {ergebnis.stderr.strip()[:200]}")
+        raise HermesError(f"Dokument nicht zugestellt (Exit {ergebnis.returncode})", ergebnis.stderr.strip()[:200])
 
 
 def agent_fragen(transcript: str) -> str:
@@ -156,16 +223,19 @@ def agent_fragen(transcript: str) -> str:
     Das Transkript steht als EIN argv-Element in der Liste — es wird keine Shell
     dazwischengeschaltet, also kann daraus kein Kommando werden.
     """
-    ergebnis = _run(
-        [str(config.HERMES_CLI), "chat", "-q", PROMPT_RAHMEN.format(transcript=transcript), "-Q"],
-        timeout=config.AGENT_TIMEOUT_S,
-        cwd=config.AGENT_WORKDIR,
-    )
+    try:
+        ergebnis = _run(
+            [str(config.HERMES_CLI), "chat", "-q", PROMPT_RAHMEN.format(transcript=transcript), "-Q"],
+            timeout=config.AGENT_TIMEOUT_S,
+            cwd=config.AGENT_WORKDIR,
+        )
+    except Zeitablauf as e:
+        raise LaufUnfertig(f"nach {config.AGENT_TIMEOUT_S // 60} Minuten abgebrochen") from e
     if ergebnis.returncode != 0:
-        raise HermesError(f"Agent abgebrochen (Exit {ergebnis.returncode}): {ergebnis.stderr.strip()[:200]}")
+        raise LaufUnfertig(f"Agent abgebrochen (Exit {ergebnis.returncode})", ergebnis.stderr.strip()[:200])
     antwort = nur_die_antwort(ergebnis.stdout)
     if not antwort:
-        raise HermesError("Agent hat nichts geantwortet")
+        raise LaufUnfertig("Agent hat nichts geantwortet")
     return antwort
 
 
@@ -191,7 +261,7 @@ def nachricht_zustellen(text: str, chat_id: str) -> None:
     """
     ergebnis = _run([str(config.HERMES_CLI), "send", "--to", f"telegram:{chat_id}", "--file", "-"], stdin=text)
     if ergebnis.returncode != 0:
-        raise HermesError(f"Antwort nicht zugestellt (Exit {ergebnis.returncode}): {ergebnis.stderr.strip()[:200]}")
+        raise HermesError(f"Antwort nicht zugestellt (Exit {ergebnis.returncode})", ergebnis.stderr.strip()[:200])
 
 
 def dokument_uebergeben(transcript: str, recorded_at: str, duration_ms: int, chat_id: str) -> None:
@@ -209,9 +279,9 @@ def dokument_uebergeben(transcript: str, recorded_at: str, duration_ms: int, cha
 
 
 def grund_fuer_den_chat(fehler: Exception) -> str:
-    """Eigene Fehler sind fuer Menschen geschrieben; alles andere kann Pfade enthalten."""
+    """Eigene Meldungen sind fuer Menschen geschrieben; alles andere kann Pfade enthalten."""
     if isinstance(fehler, HermesError):
-        return str(fehler)
+        return fehler.meldung
     return f"unerwarteter Fehler ({type(fehler).__name__}), Einzelheiten im Protokoll"
 
 
@@ -231,6 +301,8 @@ def beantworten(transcript: str, chat_id: str) -> str:
         log.info("Agent fertig (%d Zeichen), stelle zu", len(antwort))
         nachricht_zustellen(antwort, chat_id)
     except Exception as e:
+        if isinstance(e, LaufUnfertig):
+            meldung = UNFERTIG_NACHRICHT
         try:
             nachricht_zustellen(meldung.format(grund=grund_fuer_den_chat(e)), chat_id)
         except Exception as zweiter:
