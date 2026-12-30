@@ -25,6 +25,7 @@ import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import IO
 
 from . import config
 
@@ -120,7 +121,17 @@ def _text(roh: bytes | None) -> str:
     return (roh or b"").decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _ausgabe_lesen(proc: subprocess.Popen[str], input: str | None, timeout: float) -> tuple[str, str]:
+def _eingabe(text: str | None) -> IO[bytes]:
+    """stdin fuer Hermes, ganz im Arbeitsspeicher. Eine Pipe fasst nur 64 KB; den Rest muesste
+    `communicate` nachschieben, und das tut es nach einem Zeitablauf erst ab Python 3.13. Eine Datei
+    auf der Platte ginge auch, aber dann kaeme bei voller Platte nicht einmal die Meldung in den Chat."""
+    datei = os.fdopen(os.memfd_create("hermes-eingabe"), "w+b")
+    datei.write((text or "").encode("utf-8"))
+    datei.seek(0)
+    return datei
+
+
+def _ausgabe_lesen(proc: subprocess.Popen[str], timeout: float) -> tuple[str, str]:
     """Wie `communicate`, wartet aber auf das Ende von Hermes und nicht auf das der Ausgabe.
 
     Ein Befehl, den Hermes im Hintergrund gestartet hat, erbt stdout. `communicate` kaeme dann erst
@@ -130,9 +141,8 @@ def _ausgabe_lesen(proc: subprocess.Popen[str], input: str | None, timeout: floa
     while True:
         rest = ende - time.monotonic()
         try:
-            return proc.communicate(input, timeout=max(0.0, min(0.5, rest)))
+            return proc.communicate(timeout=max(0.0, min(0.5, rest)))
         except subprocess.TimeoutExpired:
-            input = None  # der erste Aufruf hat sie uebernommen, noch einmal waere ein ValueError
             if proc.poll() is None:
                 if rest <= 0:
                     raise
@@ -148,9 +158,9 @@ def _starten(
     cmd: list[str], *, input: str | None, timeout: float, cwd: Path | None, env: dict[str, str]
 ) -> subprocess.CompletedProcess[str]:
     """Wie `subprocess.run`, aber in eigener Prozessgruppe, die beim Zeitlimit ganz endet."""
-    with subprocess.Popen(
+    with _eingabe(input) as eingabe, subprocess.Popen(
         cmd,
-        stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
+        stdin=eingabe,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         encoding="utf-8",
@@ -161,7 +171,7 @@ def _starten(
         start_new_session=True,
     ) as proc:
         try:
-            stdout, stderr = _ausgabe_lesen(proc, input, timeout)
+            stdout, stderr = _ausgabe_lesen(proc, timeout)
         except BaseException:
             _gruppe_beenden(proc)
             raise

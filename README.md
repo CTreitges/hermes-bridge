@@ -83,7 +83,8 @@ sonst wäre der Auftrag eine Stunde gesperrt, obwohl nichts passiert ist. `dupli
 es erst, wenn die Übergabe geglückt ist: vorher könnte der erste Versuch noch scheitern.
 
 Ist Hermes fertig, geht die Antwort sofort hinaus, auch wenn ein von ihm gestarteter Befehl noch
-weiterläuft; dieser Befehl wird nicht beendet. Nach dem Zeitlimit beendet der Dienst den Agenten samt allem, was in dessen Prozessgruppe läuft.
+weiterläuft. Der Dienst beendet diesen Befehl nicht, liest seine Ausgabe aber nicht mehr: schreibt er
+noch etwas dorthin, bricht er meist ab. Nach dem Zeitlimit beendet der Dienst den Agenten samt allem, was in dessen Prozessgruppe läuft.
 Wird ein Lauf nicht fertig (Zeitlimit, Abbruch, leere Antwort), sagt die Meldung im Chat, dass ein
 Teil schon erledigt sein kann und dass vom Agenten gestartete Befehle noch laufen können. In den
 Meldungen des Dienstes stehen keine Fehlertexte und Pfade von Hermes, die gibt es im Protokoll.

@@ -96,6 +96,15 @@ def test_grosse_antwort_bleibt_dabei_vollstaendig(echt_starten):
     assert ergebnis.stdout == "ä" * 300_000 + "ENDE\n"
 
 
+@pytest.mark.parametrize("zeichen", ["\U0001f600" * config.MAX_TRANSCRIPT_CHARS, "ä" * 200_000], ids=["80-KB", "400-KB"])
+def test_grosse_eingabe_kommt_an_auch_wenn_hermes_spaet_liest(echt_starten, zeichen):
+    """Eine Pipe fasst 64 KB. Liest Hermes erst nach dem ersten Warteabschnitt, muss der Rest folgen."""
+    ergebnis = echt_starten(
+        "import sys, time; time.sleep(1.2); print(len(sys.stdin.read()))", timeout=6.0, input=zeichen
+    )
+    assert ergebnis.stdout == f"{len(zeichen)}\n"
+
+
 # --- Chat-Id im Protokoll -----------------------------------------------------------------
 
 CHAT = "987654321"
