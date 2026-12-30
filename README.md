@@ -85,7 +85,8 @@ es erst, wenn die Übergabe geglückt ist: vorher könnte der erste Versuch noch
 Ist Hermes fertig, geht die Antwort sofort hinaus, auch wenn ein von ihm gestarteter Befehl noch
 weiterläuft. Der Dienst beendet diesen Befehl nicht, liest seine Ausgabe aber nicht mehr: schreibt er
 noch etwas dorthin, bricht er meist ab. Nach dem Zeitlimit beendet der Dienst den Agenten samt allem, was in dessen Prozessgruppe läuft.
-Wird ein Lauf nicht fertig (Zeitlimit, Abbruch, leere Antwort), sagt die Meldung im Chat, dass ein
+Dasselbe passiert, sobald der Agent und die von ihm gestarteten Befehle zusammen mehr als 4 MB ausgeben; eine halbe Antwort kommt dann nicht in den Chat.
+Wird ein Lauf nicht fertig (Zeitlimit, zu viel Ausgabe, Abbruch, leere Antwort), sagt die Meldung im Chat, dass ein
 Teil schon erledigt sein kann und dass vom Agenten gestartete Befehle noch laufen können. In den
 Meldungen des Dienstes stehen keine Fehlertexte und Pfade von Hermes, die gibt es im Protokoll.
 
@@ -170,7 +171,7 @@ Alles Geheime steht in `.env`, nichts davon im Repo:
 
 Pfade und Grenzwerte stehen in `app/config.py`: Hermes-Verzeichnis, Zeitlimits
 (`AGENT_TIMEOUT_S` = 600 s für den Agentenlauf, 30 s für die kurzen Aufrufe), gleichzeitige Läufe,
-Idempotenz-Dauer, Rate-Limit, Höchstlänge des Transkripts.
+Idempotenz-Dauer, Rate-Limit, Höchstlänge des Transkripts, größte Ausgabe von Hermes (`MAX_AUSGABE_BYTES`).
 
 ## Wenn etwas nicht klappt
 

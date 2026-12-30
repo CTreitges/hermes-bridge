@@ -5,6 +5,7 @@ So prüfen die Tests den echten Weg über Prozesse, Pipes und Signale, ohne dass
 gesendet wird.
 """
 
+import fcntl
 import os
 import subprocess
 import sys
@@ -234,3 +235,100 @@ def test_l6_ein_sturer_agent_haelt_den_platz_nicht_fest(client, ersatz, monkeypa
     assert main.plaetze.acquire(blocking=False) and main.plaetze.acquire(blocking=False)
     main.plaetze.release()
     main.plaetze.release()
+
+
+# --- Obergrenze für die Ausgabe -----------------------------------------------------------
+
+GRENZE = 4 * 1024 * 1024
+
+#: Schreibt 6 MB, also die Grenze und die Hälfte dazu, und bleibt dann stehen.
+FLUT = """
+aus = sys.{kanal}.buffer
+aus.write(b"<<<ANTWORT>>> halbe Antwort")
+for _ in range(96):
+    aus.write(b"x" * 65536)
+aus.flush()
+time.sleep(30)
+"""
+
+
+@pytest.mark.parametrize("kanal", ["stdout", "stderr"])
+def test_zu_viel_ausgabe_bricht_ab_und_wird_gemeldet(client, ersatz, monkeypatch, kanal):
+    monkeypatch.setattr(config, "AGENT_TIMEOUT_S", 8)
+    ordner = ersatz(FLUT.format(kanal=kanal))
+    beginn = time.monotonic()
+    assert senden(client).status_code == 202
+    assert time.monotonic() - beginn < 6, "wartet auf das Zeitlimit statt abzubrechen"
+    nachricht = gelesen(ordner / "nachrichten")
+    assert "mehr als 4 MB Ausgabe" in nachricht and "wurde nicht fertig" in nachricht
+    assert "halbe Antwort" not in nachricht and "xxx" not in nachricht
+
+
+def test_dabei_enden_kinder_und_der_agent_kann_aufraeumen(client, ersatz, monkeypatch):
+    """Ein Kind liegt in der Gruppe des Agenten, eines in einer eigenen: das beendet der Agent selbst.
+    Dabei schreibt er mehr, als in die Pipe passt."""
+    monkeypatch.setattr(config, "AGENT_TIMEOUT_S", 8)
+    ordner = ersatz(
+        "schlaf = [sys.executable, '-c', 'import time; time.sleep(30)']\n"
+        "kinder = [subprocess.Popen(schlaf), subprocess.Popen(schlaf, start_new_session=True)]\n"
+        "for kind in kinder:\n    merken('kinder', str(kind.pid))\n"
+        "def ende(*_):\n"
+        "    os.write(2, b'y' * 300_000)\n"
+        "    kinder[1].kill()\n"
+        "    merken('aufgeraeumt', 'ja')\n"
+        "    os._exit(0)\n"
+        "signal.signal(signal.SIGTERM, ende)\n" + FLUT.format(kanal="stdout")
+    )
+    beginn = time.monotonic()
+    assert senden(client).status_code == 202
+    assert time.monotonic() - beginn < 6
+    assert gelesen(ordner / "aufgeraeumt") == "ja\n"
+    for pid in gelesen(ordner / "kinder").split():
+        assert warten_bis(lambda: not lebt(int(pid))), "ein vom Agenten gestarteter Befehl laeuft weiter"
+    assert "mehr als 4 MB" in gelesen(ordner / "nachrichten")
+
+
+def test_knapp_unter_der_grenze_kommt_die_antwort_an(client, ersatz):
+    ordner = ersatz(
+        f"sys.stdout.write('v' * ({GRENZE} - 100) + '<<<ANTWORT>>>Erledigt.<<<ENDE>>>')"
+    )
+    assert senden(client).status_code == 202
+    assert gelesen(ordner / "nachrichten") == "Erledigt.\n"
+
+
+def test_fertige_antwort_uebersteht_einen_lauten_befehl_im_hintergrund(client, ersatz):
+    """Hermes ist fertig; erst danach schreibt der zurückgelassene Befehl 10 MB."""
+    ordner = ersatz(
+        "laut = 'import os, time; time.sleep(0.6); [os.write(1, b\"z\" * 65536) for _ in range(160)]'\n"
+        "subprocess.Popen([sys.executable, '-c', laut], stderr=subprocess.DEVNULL)\n"
+        "print('<<<ANTWORT>>>Erledigt.<<<ENDE>>>')"
+    )
+    assert senden(client).status_code == 202
+    assert gelesen(ordner / "nachrichten") == "Erledigt.\n"
+
+
+def test_rest_in_der_pipe_kommt_mit_wenn_hermes_kurz_vor_der_grenze_endet(monkeypatch):
+    """Die Grenze ist fast verbraucht, die Antwort liegt noch in der Pipe, und ein Befehl hält sie offen."""
+    monkeypatch.setattr(config, "MAX_AUSGABE_BYTES", 200_000)
+    monkeypatch.setattr(config, "REST_LESEN_S", 0.3)
+    lesen, schreiben = os.pipe()
+    lesen_err, schreiben_err = os.pipe()
+    with open(lesen, "rb") as stdout, open(lesen_err, "rb") as stderr, \
+            open(schreiben, "wb", buffering=0) as ein, open(schreiben_err, "wb"):
+        fcntl.fcntl(schreiben, fcntl.F_SETPIPE_SZ, 1024 * 1024)
+        text = "x" * 296_000 + "<<<ANTWORT>>>Erledigt.<<<ENDE>>>"
+        assert ein.write(text.encode()) == len(text)
+
+        class Proc:
+            args = ["hermes"]
+            stand = iter([None, None, None])
+
+            def poll(self):
+                return next(self.stand, 0)
+
+            def wait(self, timeout=None):
+                return 0
+
+        proc = Proc()
+        proc.stdout, proc.stderr = stdout, stderr
+        assert hermes._ausgabe_lesen(proc, 5.0) == (text, "")

@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import select
 import signal
 import subprocess
 import tempfile
@@ -46,6 +47,10 @@ class HermesError(RuntimeError):
 
 class Zeitablauf(HermesError):
     """Hermes wurde nach dem Zeitlimit beendet."""
+
+
+class ZuVielAusgabe(HermesError):
+    """Hermes wurde beendet, weil es mehr als MAX_AUSGABE_BYTES ausgegeben hat."""
 
 
 class LaufUnfertig(HermesError):
@@ -97,28 +102,33 @@ DOKUMENT_KOPF = "# Sprachauftrag {stamp}\n\nAufgenommen: {recorded_at}\nDauer: {
 _CHAT_ID_MUSTER = re.compile(r"\[(\d+)\]")
 
 
-def _gruppe_beenden(proc: subprocess.Popen[str]) -> None:
+def _gruppe_beenden(proc: subprocess.Popen[bytes]) -> None:
     """Beendet genau die Gruppe, die [_starten] fuer diesen Aufruf angelegt hat.
 
     Erst SIGTERM: Hermes startet Befehle in eigenen Gruppen und stoppt sie dann selbst. Danach
     SIGKILL fuer alles, was in der Gruppe noch lebt. Der Prozess wird bis dahin nicht abgeholt
     (WNOWAIT): so lange kann seine Nummer an niemand anderen vergeben sein.
+    Was bis dahin noch an Ausgabe kommt, wird gelesen und verworfen: an einer vollen Pipe bliebe
+    Hermes beim Aufraeumen haengen.
     """
     if proc.returncode is not None:  # schon abgeholt, die Nummer gehoert uns nicht mehr
         return
     os.killpg(proc.pid, signal.SIGTERM)
     ende = time.monotonic() + config.BEENDEN_FRIST_S
+    offen = [proc.stdout, proc.stderr]
     while time.monotonic() < ende:
         if os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT):
             break
-        time.sleep(0.05)
+        for rohr in select.select(offen, [], [], 0.05)[0]:
+            if not os.read(rohr.fileno(), 65536):
+                offen.remove(rohr)
     os.killpg(proc.pid, signal.SIGKILL)
     proc.wait()
 
 
-def _text(roh: bytes | None) -> str:
+def _text(roh: bytearray) -> str:
     """Wie der Textmodus von Popen: UTF-8, kaputte Zeichen ersetzt, Zeilenenden vereinheitlicht."""
-    return (roh or b"").decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    return roh.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
 #: Im Arbeitsspeicher. Fehlt er oder ist er voll, gilt der uebliche Ordner fuer temporaere Dateien.
@@ -127,7 +137,7 @@ EINGABE_ORDNER = Path("/dev/shm")
 
 def _eingabe(text: str | None) -> IO[bytes]:
     """stdin fuer Hermes als Datei ohne Namen. Eine Pipe fasst nur 64 KB; den Rest muesste
-    `communicate` nachschieben, und das tut es nach einem Zeitablauf erst ab Python 3.13.
+    der Dienst nachschieben, waehrend er schon die Ausgabe liest.
     /dev/shm liegt im Arbeitsspeicher: auf einer vollen Platte kaeme sonst nicht einmal die
     Meldung in den Chat."""
     roh = (text or "").encode("utf-8", errors="replace")
@@ -150,41 +160,52 @@ def _datei_mit(roh: bytes, ordner: Path | None) -> IO[bytes]:
     return datei
 
 
-def _ausgabe_lesen(proc: subprocess.Popen[str], timeout: float) -> tuple[str, str]:
-    """Wie `communicate`, wartet aber auf das Ende von Hermes und nicht auf das der Ausgabe.
+def _ausgabe_lesen(proc: subprocess.Popen[bytes], timeout: float) -> tuple[str, str]:
+    """Liest stdout und stderr, bis Hermes endet, bei mehr als MAX_AUSGABE_BYTES mit ZuVielAusgabe.
 
-    Ein Befehl, den Hermes im Hintergrund gestartet hat, erbt stdout. `communicate` kaeme dann erst
-    mit ihm zurueck oder liefe ins Zeitlimit, und die fertige Antwort waere weg.
+    `communicate` sammelt ohne Grenze. Ausserdem wartet es auf das Ende der Ausgabe statt auf das von
+    Hermes: ein Befehl, den Hermes im Hintergrund gestartet hat, erbt stdout, und die fertige Antwort
+    kaeme erst mit ihm zurueck oder ginge im Zeitlimit verloren.
     """
     ende = time.monotonic() + timeout
-    while True:
+    frei = config.MAX_AUSGABE_BYTES
+    gelesen = {proc.stdout: bytearray(), proc.stderr: bytearray()}
+    offen = list(gelesen)
+    fertig = False
+    while offen:
+        if not fertig and proc.poll() is not None:
+            # Was Hermes geschrieben hat, liegt jetzt in der Pipe (hoechstens 1 MB). Mit neuem
+            # Spielraum kommt es sicher noch mit, egal was andere Befehle dahinter schreiben.
+            fertig = True
+            ende = time.monotonic() + config.REST_LESEN_S
+            frei = config.MAX_AUSGABE_BYTES
         rest = ende - time.monotonic()
-        try:
-            return proc.communicate(timeout=max(0.0, min(0.5, rest)))
-        except subprocess.TimeoutExpired:
-            if proc.poll() is None:
-                if rest <= 0:
-                    raise
-                continue
-        try:
-            return proc.communicate(timeout=config.REST_LESEN_S)
-        except subprocess.TimeoutExpired as e:
+        if fertig and (rest <= 0 or frei < 0):
             log.info("Hermes ist fertig, ein von ihm gestarteter Befehl laeuft noch")
-            return _text(e.stdout), _text(e.stderr)
+            break
+        if rest <= 0:
+            raise subprocess.TimeoutExpired(proc.args, timeout)
+        if frei < 0:
+            raise ZuVielAusgabe(f"mehr als {config.MAX_AUSGABE_BYTES // 1024**2} MB Ausgabe, deshalb abgebrochen")
+        for rohr in select.select(offen, [], [], min(0.5, rest))[0]:
+            stueck = os.read(rohr.fileno(), 65536)
+            if not stueck:
+                offen.remove(rohr)
+            gelesen[rohr] += stueck
+            frei -= len(stueck)
+    proc.wait(timeout=max(0.0, ende - time.monotonic()))
+    return _text(gelesen[proc.stdout]), _text(gelesen[proc.stderr])
 
 
 def _starten(
     cmd: list[str], *, input: str | None, timeout: float, cwd: Path | None, env: dict[str, str]
 ) -> subprocess.CompletedProcess[str]:
-    """Wie `subprocess.run`, aber in eigener Prozessgruppe, die beim Zeitlimit ganz endet."""
+    """Wie `subprocess.run`, aber in eigener Prozessgruppe, die beim Zeitlimit und bei zu viel Ausgabe ganz endet."""
     with _eingabe(input) as eingabe, subprocess.Popen(
         cmd,
         stdin=eingabe,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        encoding="utf-8",
-        # Ein kaputtes Zeichen in der Ausgabe darf nicht die ganze Antwort kosten.
-        errors="replace",
         cwd=cwd,
         env=env,
         start_new_session=True,
@@ -298,6 +319,8 @@ def agent_fragen(transcript: str, chat_id: str = "") -> str:
         )
     except Zeitablauf as e:
         raise LaufUnfertig(f"nach {config.AGENT_TIMEOUT_S // 60} Minuten abgebrochen") from e
+    except ZuVielAusgabe as e:
+        raise LaufUnfertig(e.meldung) from e
     if ergebnis.returncode != 0:
         raise LaufUnfertig(f"Agent abgebrochen (Exit {ergebnis.returncode})", fehlertext(ergebnis.stderr, chat_id))
     antwort = nur_die_antwort(ergebnis.stdout)
