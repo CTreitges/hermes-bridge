@@ -69,6 +69,11 @@ BEENDEN_FRIST_S = 10
 #: gelesen. Was Hermes selbst geschrieben hat, liegt dann schon bereit.
 REST_LESEN_S = 1.0
 
+#: So viel Ausgabe (stdout und stderr zusammen) darf ein Hermes-Aufruf machen, darueber wird er
+#: beendet. Die laengste Antwort bisher hatte rund 2 300 Zeichen, eine Telegram-Nachricht fasst 4 096.
+#: Der grosse Abstand ist fuer das, was Werkzeuge dazwischenschreiben, etwa die Vorschau eines Diffs.
+MAX_AUSGABE_BYTES = 4 * 1024 * 1024
+
 
 @dataclass(frozen=True)
 class Settings:
