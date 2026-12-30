@@ -16,7 +16,7 @@ du ohnehin eingerichtet hast.
 ## Was du brauchst
 
 - Einen Rechner, der dauerhaft läuft und aus dem Internet erreichbar ist (VPS, Heimserver mit
-  Portfreigabe oder Tailscale). **Python 3.11+** (entwickelt und getestet mit 3.12).
+  Portfreigabe oder Tailscale), 64-Bit-Linux. **Python 3.11 bis 3.14** (entwickelt und getestet mit 3.12).
 - Einen eingerichteten Hermes-Agenten auf demselben Rechner, mit laufendem Gateway und einem
   Messenger-Ziel (getestet mit Telegram). `hermes send --list telegram` muss ein Ziel zeigen, und
   `hermes chat --help` muss `--query-file` kennen (sonst Hermes aktualisieren).
@@ -70,6 +70,7 @@ Content-Type: application/json
 | 202 | angenommen (`duplicate: true`, wenn die `request_id` schon da war) |
 | 400 | Transkript leer |
 | 401 | Token fehlt, stimmt nicht oder taugt nicht (Beispielwert, unter 32 Zeichen) |
+| 413 | Anfrage größer als 256 KB |
 | 422 | Transkript länger als 20 000 Zeichen, `request_id` mit anderen Zeichen als Buchstaben, Ziffern, `_` und `-`, ungültiger Text oder `Content-Type: application/json` fehlt |
 | 429 | mehr als 30 Aufträge pro Minute oder schon zwei in Arbeit; die App versucht es rund 150 s lang selbst erneut |
 | 503 | Übergabe gescheitert, Grund im Protokoll — die `request_id` wird wieder freigegeben. Oder derselbe Auftrag wird gerade noch angenommen; die App versucht es selbst erneut |
@@ -81,7 +82,9 @@ ausgeführt (eine Stunde lang gemerkt). Scheitert die Übergabe, wird sie wieder
 sonst wäre der Auftrag eine Stunde gesperrt, obwohl nichts passiert ist. `duplicate: true` gibt
 es erst, wenn die Übergabe geglückt ist: vorher könnte der erste Versuch noch scheitern.
 
-Nach dem Zeitlimit beendet der Dienst den Agenten samt allem, was in dessen Prozessgruppe läuft.
+Ist Hermes fertig, geht die Antwort sofort hinaus, auch wenn ein von ihm gestarteter Befehl noch
+weiterläuft. Der Dienst beendet diesen Befehl nicht, liest seine Ausgabe aber nicht mehr: schreibt er
+noch etwas dorthin, bricht er meist ab. Nach dem Zeitlimit beendet der Dienst den Agenten samt allem, was in dessen Prozessgruppe läuft.
 Wird ein Lauf nicht fertig (Zeitlimit, Abbruch, leere Antwort), sagt die Meldung im Chat, dass ein
 Teil schon erledigt sein kann und dass vom Agenten gestartete Befehle noch laufen können. In den
 Meldungen des Dienstes stehen keine Fehlertexte und Pfade von Hermes, die gibt es im Protokoll.
@@ -95,7 +98,7 @@ Genau darauf baut „Verbindung prüfen" in der App: 400 heißt „erreichbar un
 ```bash
 git clone https://github.com/CTreitges/hermes-bridge.git ~/hermes-bridge
 cd ~/hermes-bridge
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+python3 -m venv .venv && .venv/bin/pip install --require-hashes --only-binary :all: -r requirements.lock
 
 cp .env.example .env && chmod 600 .env
 python3 -c "import secrets; print(secrets.token_urlsafe(32))"   # Token erzeugen, in .env eintragen
@@ -113,6 +116,10 @@ sed "s|/home/chris|$HOME|g" deploy/hermes-bridge.service > ~/.config/systemd/use
 systemctl --user daemon-reload && systemctl --user enable --now hermes-bridge
 curl -s localhost:8093/health
 ```
+
+`requirements.lock` nennt jedes Paket mit Version und Prüfsumme; pip lehnt eine Datei ab, die nicht
+dazu passt. Nach einem Update des Repos denselben `pip install`-Befehl noch einmal ausführen und den
+Dienst neu starten.
 
 Läuft der Dienst schon, bevor das Token da ist, ist das in Ordnung: ohne brauchbares `BRIDGE_TOKEN`
 beantwortet er jeden Auftrag mit 401, meldet `"configured": false` und nennt den Grund im Protokoll.
@@ -142,8 +149,8 @@ location / {
 }
 ```
 
-Die Größengrenze hält zu große Anfragen ab, bevor der Dienst sie einliest: er selbst prüft die
-Länge erst danach. Ein Transkript mit 20 000 Zeichen passt gut hinein.
+Die Größengrenze hält zu große Anfragen schon am Proxy ab. Der Dienst hat dieselbe Grenze noch
+einmal selbst (`MAX_BODY_BYTES`). Ein Transkript mit 20 000 Zeichen passt gut hinein.
 
 ### In der App eintragen
 
@@ -210,11 +217,19 @@ INFO hermes-bridge: Auftrag abc-123 beantwortet
 ## Tests
 
 ```bash
-.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/pip install --require-hashes --only-binary :all: -r requirements-dev.txt
 .venv/bin/python -m pytest tests/ -q
 ```
 
 Hermes ist in allen Tests ersetzt — es wird nie echt zugestellt und nie ein echter Agent gestartet.
+
+### Pakete anheben
+
+Version in `requirements.txt` ändern, dann beide Dateien mit [uv](https://docs.astral.sh/uv/) neu erzeugen:
+
+```bash
+./lock.sh
+```
 
 ## Lizenz
 
