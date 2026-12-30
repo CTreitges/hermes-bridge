@@ -1,0 +1,5 @@
+# Vorlage fuer requirements-dev.txt (alles mit Pruefsummen, siehe README "Pakete anheben").
+-c requirements.lock
+-r requirements.txt
+pytest==8.4.2
+httpx==0.28.1

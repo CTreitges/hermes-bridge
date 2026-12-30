@@ -37,7 +37,15 @@ if config.settings().token_problem:
     log.error("BRIDGE_TOKEN %s: jeder Auftrag wird mit 401 abgelehnt", config.settings().token_problem)
 
 # openapi_url=None: die Beschreibung der Schnittstelle braucht niemand von aussen.
-app = FastAPI(title="WhisperLoom → Hermes Bridge", docs_url=None, redoc_url=None, openapi_url=None)
+# max_body_size: gilt auch ohne Reverse-Proxy und zaehlt die wirklich empfangenen Bytes.
+# Context7: starlette v1.11 (routing, "Request body size limits")
+app = FastAPI(
+    title="WhisperLoom → Hermes Bridge",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+    max_body_size=config.MAX_BODY_BYTES,
+)
 
 store = IdempotencyStore(config.IDEMPOTENCY_TTL_S)
 limiter = RateLimiter(config.RATE_LIMIT_PER_MIN)

@@ -115,6 +115,35 @@ def _gruppe_beenden(proc: subprocess.Popen[str]) -> None:
     proc.wait()
 
 
+def _text(roh: bytes | None) -> str:
+    """Wie der Textmodus von Popen: UTF-8, kaputte Zeichen ersetzt, Zeilenenden vereinheitlicht."""
+    return (roh or b"").decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _ausgabe_lesen(proc: subprocess.Popen[str], input: str | None, timeout: float) -> tuple[str, str]:
+    """Wie `communicate`, wartet aber auf das Ende von Hermes und nicht auf das der Ausgabe.
+
+    Ein Befehl, den Hermes im Hintergrund gestartet hat, erbt stdout. `communicate` kaeme dann erst
+    mit ihm zurueck oder liefe ins Zeitlimit, und die fertige Antwort waere weg.
+    """
+    ende = time.monotonic() + timeout
+    while True:
+        rest = ende - time.monotonic()
+        try:
+            return proc.communicate(input, timeout=max(0.0, min(0.5, rest)))
+        except subprocess.TimeoutExpired:
+            input = None  # der erste Aufruf hat sie uebernommen, noch einmal waere ein ValueError
+            if proc.poll() is None:
+                if rest <= 0:
+                    raise
+                continue
+        try:
+            return proc.communicate(timeout=config.REST_LESEN_S)
+        except subprocess.TimeoutExpired as e:
+            log.info("Hermes ist fertig, ein von ihm gestarteter Befehl laeuft noch")
+            return _text(e.stdout), _text(e.stderr)
+
+
 def _starten(
     cmd: list[str], *, input: str | None, timeout: float, cwd: Path | None, env: dict[str, str]
 ) -> subprocess.CompletedProcess[str]:
@@ -132,7 +161,7 @@ def _starten(
         start_new_session=True,
     ) as proc:
         try:
-            stdout, stderr = proc.communicate(input, timeout=timeout)
+            stdout, stderr = _ausgabe_lesen(proc, input, timeout)
         except BaseException:
             _gruppe_beenden(proc)
             raise
@@ -175,6 +204,13 @@ def resolve_chat_id(configured: str = "") -> str:
     return treffer.group(1)
 
 
+def fehlertext(stderr: str, chat_id: str) -> str:
+    """Fehlertext von Hermes fuers Protokoll, ohne die Chat-Id. Erst ersetzen, dann kuerzen:
+    andersherum bliebe von einer zerschnittenen Id der Anfang stehen."""
+    text = stderr.strip()
+    return (text.replace(chat_id, "<chat>") if chat_id else text)[:200]
+
+
 def dauer_text(duration_ms: int) -> str:
     sekunden = max(0, duration_ms) // 1000
     return f"{sekunden // 60}:{sekunden % 60:02d} min"
@@ -208,10 +244,10 @@ def dokument_zustellen(pfad: Path, chat_id: str) -> None:
         f"[[as_document]] MEDIA:{pfad}",
     ])
     if ergebnis.returncode != 0:
-        raise HermesError(f"Dokument nicht zugestellt (Exit {ergebnis.returncode})", ergebnis.stderr.strip()[:200])
+        raise HermesError(f"Dokument nicht zugestellt (Exit {ergebnis.returncode})", fehlertext(ergebnis.stderr, chat_id))
 
 
-def agent_fragen(transcript: str) -> str:
+def agent_fragen(transcript: str, chat_id: str = "") -> str:
     """Laesst den Agenten den Auftrag SOFORT bearbeiten und liefert seine Antwort.
 
     Frueher lief das ueber einen Cron-Einmaljob. Der brachte `attach_to_session` mit (die
@@ -234,7 +270,7 @@ def agent_fragen(transcript: str) -> str:
     except Zeitablauf as e:
         raise LaufUnfertig(f"nach {config.AGENT_TIMEOUT_S // 60} Minuten abgebrochen") from e
     if ergebnis.returncode != 0:
-        raise LaufUnfertig(f"Agent abgebrochen (Exit {ergebnis.returncode})", ergebnis.stderr.strip()[:200])
+        raise LaufUnfertig(f"Agent abgebrochen (Exit {ergebnis.returncode})", fehlertext(ergebnis.stderr, chat_id))
     antwort = nur_die_antwort(ergebnis.stdout)
     if not antwort:
         raise LaufUnfertig("Agent hat nichts geantwortet")
@@ -263,7 +299,7 @@ def nachricht_zustellen(text: str, chat_id: str) -> None:
     """
     ergebnis = _run([str(config.HERMES_CLI), "send", "--to", f"telegram:{chat_id}", "--file", "-"], stdin=text)
     if ergebnis.returncode != 0:
-        raise HermesError(f"Antwort nicht zugestellt (Exit {ergebnis.returncode})", ergebnis.stderr.strip()[:200])
+        raise HermesError(f"Antwort nicht zugestellt (Exit {ergebnis.returncode})", fehlertext(ergebnis.stderr, chat_id))
 
 
 def dokument_uebergeben(transcript: str, recorded_at: str, duration_ms: int, chat_id: str) -> None:
@@ -298,7 +334,7 @@ def beantworten(transcript: str, chat_id: str) -> str:
     """
     meldung = FEHLER_NACHRICHT
     try:
-        antwort = agent_fragen(transcript)
+        antwort = agent_fragen(transcript, chat_id)
         meldung = ANTWORT_VERLOREN
         log.info("Agent fertig (%d Zeichen), stelle zu", len(antwort))
         nachricht_zustellen(antwort, chat_id)

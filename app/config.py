@@ -40,6 +40,9 @@ EXAMPLE_TOKEN = "hier-ein-langes-zufaelliges-token"
 #: Hoechstlaenge eines Transkripts. Ein Diktat ist kein Buch; alles darueber ist ein Fehler.
 MAX_TRANSCRIPT_CHARS = 20_000
 
+#: Groesste Anfrage in Bytes. 20 000 Zeichen brauchen als JSON hoechstens 240 KB (Emoji als \\uXXXX).
+MAX_BODY_BYTES = 256 * 1024
+
 #: Zeitlimit fuer die kurzen Hermes-Aufrufe (Chat-Id ermitteln, Nachricht zustellen).
 HERMES_TIMEOUT_S = 30
 
@@ -61,6 +64,10 @@ AGENT_TIMEOUT_S = 600
 #: So lange darf ein Hermes-Aufruf nach dem Zeitlimit noch aufraeumen (SIGTERM), bevor seine ganze
 #: Prozessgruppe hart beendet wird. Hermes braucht rund 2 s, um eigene Befehle zu stoppen.
 BEENDEN_FRIST_S = 10
+
+#: Endet Hermes, haelt aber ein von ihm gestarteter Befehl die Ausgabe offen, wird noch so lange
+#: gelesen. Was Hermes selbst geschrieben hat, liegt dann schon bereit.
+REST_LESEN_S = 1.0
 
 
 @dataclass(frozen=True)
