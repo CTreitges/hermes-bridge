@@ -151,4 +151,4 @@ def test_lock_hat_pruefsummen_und_passt_zu_den_vorgaben():
 def test_installiert_wird_nur_mit_pruefsummen():
     for datei in ("README.md", ".github/workflows/tests.yml"):
         zeilen = [z for z in (REPO / datei).read_text(encoding="utf-8").splitlines() if "pip install -" in z]
-        assert zeilen and all("--require-hashes" in z for z in zeilen), datei
+        assert zeilen and all("--require-hashes --only-binary :all:" in z for z in zeilen), datei

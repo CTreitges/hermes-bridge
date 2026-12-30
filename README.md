@@ -16,7 +16,7 @@ du ohnehin eingerichtet hast.
 ## Was du brauchst
 
 - Einen Rechner, der dauerhaft läuft und aus dem Internet erreichbar ist (VPS, Heimserver mit
-  Portfreigabe oder Tailscale). **Python 3.11+** (entwickelt und getestet mit 3.12).
+  Portfreigabe oder Tailscale). **Python 3.11 bis 3.14** (entwickelt und getestet mit 3.12).
 - Einen eingerichteten Hermes-Agenten auf demselben Rechner, mit laufendem Gateway und einem
   Messenger-Ziel (getestet mit Telegram). `hermes send --list telegram` muss ein Ziel zeigen, und
   `hermes chat --help` muss `--query-file` kennen (sonst Hermes aktualisieren).
@@ -98,7 +98,7 @@ Genau darauf baut „Verbindung prüfen" in der App: 400 heißt „erreichbar un
 ```bash
 git clone https://github.com/CTreitges/hermes-bridge.git ~/hermes-bridge
 cd ~/hermes-bridge
-python3 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements.lock
+python3 -m venv .venv && .venv/bin/pip install --require-hashes --only-binary :all: -r requirements.lock
 
 cp .env.example .env && chmod 600 .env
 python3 -c "import secrets; print(secrets.token_urlsafe(32))"   # Token erzeugen, in .env eintragen
@@ -217,7 +217,7 @@ INFO hermes-bridge: Auftrag abc-123 beantwortet
 ## Tests
 
 ```bash
-.venv/bin/pip install --require-hashes -r requirements-dev.txt
+.venv/bin/pip install --require-hashes --only-binary :all: -r requirements-dev.txt
 .venv/bin/python -m pytest tests/ -q
 ```
 

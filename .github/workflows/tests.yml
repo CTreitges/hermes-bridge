@@ -22,6 +22,6 @@ jobs:
       - name: Abhaengigkeiten
         run: |
           python -m venv .venv
-          .venv/bin/pip install --require-hashes -r requirements-dev.txt
+          .venv/bin/pip install --require-hashes --only-binary :all: -r requirements-dev.txt
       - name: pytest
         run: .venv/bin/python -m pytest tests -q
