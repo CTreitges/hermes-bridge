@@ -121,12 +121,17 @@ def _text(roh: bytes | None) -> str:
     return (roh or b"").decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
+#: Im Arbeitsspeicher; fehlt der Ordner, gilt der uebliche fuer temporaere Dateien.
+EINGABE_ORDNER = Path("/dev/shm")
+
+
 def _eingabe(text: str | None) -> IO[bytes]:
-    """stdin fuer Hermes, ganz im Arbeitsspeicher. Eine Pipe fasst nur 64 KB; den Rest muesste
-    `communicate` nachschieben, und das tut es nach einem Zeitablauf erst ab Python 3.13. Eine Datei
-    auf der Platte ginge auch, aber dann kaeme bei voller Platte nicht einmal die Meldung in den Chat."""
-    datei = os.fdopen(os.memfd_create("hermes-eingabe"), "w+b")
-    datei.write((text or "").encode("utf-8"))
+    """stdin fuer Hermes als Datei ohne Namen. Eine Pipe fasst nur 64 KB; den Rest muesste
+    `communicate` nachschieben, und das tut es nach einem Zeitablauf erst ab Python 3.13.
+    /dev/shm liegt im Arbeitsspeicher: auf einer vollen Platte kaeme sonst nicht einmal die
+    Meldung in den Chat."""
+    datei = tempfile.TemporaryFile(dir=EINGABE_ORDNER if EINGABE_ORDNER.is_dir() else None)
+    datei.write((text or "").encode("utf-8", errors="replace"))
     datei.seek(0)
     return datei
 

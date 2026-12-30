@@ -105,6 +105,19 @@ def test_grosse_eingabe_kommt_an_auch_wenn_hermes_spaet_liest(echt_starten, zeic
     assert ergebnis.stdout == f"{len(zeichen)}\n"
 
 
+@pytest.mark.parametrize("ordner_da", [True, False], ids=["shm", "ohne-shm"])
+def test_eingabe_haengt_nicht_an_der_platte(echt_starten, monkeypatch, tmp_path, ordner_da):
+    """Mit /dev/shm darf ein kaputter Ordner fuer temporaere Dateien nichts ausmachen; ohne
+    /dev/shm geht es ueber diesen Ordner."""
+    if ordner_da:
+        monkeypatch.setattr(hermes.tempfile, "tempdir", str(tmp_path / "gibt-es-nicht"))
+    else:
+        monkeypatch.setattr(hermes, "EINGABE_ORDNER", tmp_path / "gibt-es-nicht")
+    code = "import sys; print(sys.stdin.read())"
+    assert echt_starten(code, input="Käse").stdout == "Käse\n"
+    assert echt_starten(code).stdout == "\n"
+
+
 # --- Chat-Id im Protokoll -----------------------------------------------------------------
 
 CHAT = "987654321"
