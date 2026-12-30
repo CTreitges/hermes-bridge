@@ -121,7 +121,7 @@ def _text(roh: bytes | None) -> str:
     return (roh or b"").decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
-#: Im Arbeitsspeicher; fehlt der Ordner, gilt der uebliche fuer temporaere Dateien.
+#: Im Arbeitsspeicher. Fehlt er oder ist er voll, gilt der uebliche Ordner fuer temporaere Dateien.
 EINGABE_ORDNER = Path("/dev/shm")
 
 
@@ -130,9 +130,23 @@ def _eingabe(text: str | None) -> IO[bytes]:
     `communicate` nachschieben, und das tut es nach einem Zeitablauf erst ab Python 3.13.
     /dev/shm liegt im Arbeitsspeicher: auf einer vollen Platte kaeme sonst nicht einmal die
     Meldung in den Chat."""
-    datei = tempfile.TemporaryFile(dir=EINGABE_ORDNER if EINGABE_ORDNER.is_dir() else None)
-    datei.write((text or "").encode("utf-8", errors="replace"))
-    datei.seek(0)
+    roh = (text or "").encode("utf-8", errors="replace")
+    try:
+        return _datei_mit(roh, EINGABE_ORDNER)
+    except OSError:
+        return _datei_mit(roh, None)
+
+
+def _datei_mit(roh: bytes, ordner: Path | None) -> IO[bytes]:
+    datei = tempfile.TemporaryFile(dir=ordner, buffering=0)
+    try:
+        rest = memoryview(roh)
+        while rest:
+            rest = rest[datei.write(rest):]
+        datei.seek(0)
+    except BaseException:
+        datei.close()
+        raise
     return datei
 
 

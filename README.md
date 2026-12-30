@@ -16,7 +16,7 @@ du ohnehin eingerichtet hast.
 ## Was du brauchst
 
 - Einen Rechner, der dauerhaft läuft und aus dem Internet erreichbar ist (VPS, Heimserver mit
-  Portfreigabe oder Tailscale). **Python 3.11 bis 3.14** (entwickelt und getestet mit 3.12).
+  Portfreigabe oder Tailscale), 64-Bit-Linux. **Python 3.11 bis 3.14** (entwickelt und getestet mit 3.12).
 - Einen eingerichteten Hermes-Agenten auf demselben Rechner, mit laufendem Gateway und einem
   Messenger-Ziel (getestet mit Telegram). `hermes send --list telegram` muss ein Ziel zeigen, und
   `hermes chat --help` muss `--query-file` kennen (sonst Hermes aktualisieren).

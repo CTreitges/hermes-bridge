@@ -118,6 +118,29 @@ def test_eingabe_haengt_nicht_an_der_platte(echt_starten, monkeypatch, tmp_path,
     assert echt_starten(code).stdout == "\n"
 
 
+def test_volles_shm_weicht_auf_den_ueblichen_ordner_aus(echt_starten, monkeypatch):
+    echt = hermes.tempfile.TemporaryFile
+    versuche = []
+
+    def voll(dir=None, **kw):
+        versuche.append(dir)
+        datei = echt(**kw)
+        if dir is None:
+            return datei
+
+        class Voll:
+            close = datei.close
+
+            def write(self, _):
+                raise OSError(28, "No space left on device")
+
+        return Voll()
+
+    monkeypatch.setattr(hermes.tempfile, "TemporaryFile", voll)
+    assert echt_starten("import sys; print(sys.stdin.read())", input="Käse").stdout == "Käse\n"
+    assert versuche == [hermes.EINGABE_ORDNER, None]
+
+
 # --- Chat-Id im Protokoll -----------------------------------------------------------------
 
 CHAT = "987654321"
